@@ -1,5 +1,5 @@
-const xrpl = require("xrpl");
 const xrplClient = require("../xrplClient");
+const xrpl = require("xrpl");
 
 class EscrowService {
   constructor() {
@@ -11,175 +11,167 @@ class EscrowService {
   }
 
   // Create escrow for milestone (RLUSD version)
-  async createMilestoneEscrow(
-    lenderWallet,
-    borrowerAddress,
-    amountUSD,
-    finishAfterDays
+  async createEscrow(
+    senderAddress,
+    senderSeed,
+    recipientAddress,
+    amount,
+    finishAfter
   ) {
     try {
-      console.log(
-        `Creating escrow: ${amountUSD} RLUSD from ${lenderWallet.address} to ${borrowerAddress}`
-      );
+      console.log("\n🔐 Creating escrow...");
+      console.log("   Sender:", senderAddress);
+      console.log("   Recipient:", recipientAddress);
+      console.log("   Amount:", amount, "XRP");
+      console.log("   Finish After:", finishAfter, "seconds");
 
-      // Calculate finish time (Ripple epoch = seconds since Jan 1, 2000)
-      const rippleEpoch = 946684800;
-      const finishDate = new Date();
-      finishDate.setDate(finishDate.getDate() + finishAfterDays);
-      const finishAfterRipple =
-        Math.floor(finishDate.getTime() / 1000) - rippleEpoch;
+      const wallet = xrplClient.importWallet(senderSeed);
 
-      // Note: XRPL doesn't support escrow for issued currencies yet
-      // So we'll use a workaround: Send to escrow wallet, then programmatic release
-      // For demo, we'll use XRP escrow but document RLUSD equivalent
+      // Calculate finish time (current time + finishAfter seconds)
+      const finishTime = new Date();
+      finishTime.setSeconds(finishTime.getSeconds() + finishAfter);
+      const finishAfterRipple = toRippleTime(finishTime);
 
-      const escrowTx = {
+      console.log("   Finish Time (Ripple):", finishAfterRipple);
+      console.log("   Finish Time (Date):", finishTime.toISOString());
+
+      // Create escrow transaction
+      const escrowCreate = {
         TransactionType: "EscrowCreate",
-        Account: lenderWallet.address,
-        Destination: borrowerAddress,
-        Amount: xrpl.xrpToDrops(amountUSD), // Using XRP equivalent for escrow
+        Account: senderAddress,
+        Destination: recipientAddress,
+        Amount: xrpl.xrpToDrops(amount.toString()),
         FinishAfter: finishAfterRipple,
-        Memos: [
-          {
-            Memo: {
-              MemoType: xrpl.convertStringToHex("microlend_milestone"),
-              MemoData: xrpl.convertStringToHex(
-                JSON.stringify({
-                  rlusdAmount: amountUSD,
-                  timestamp: new Date().toISOString(),
-                })
-              ),
-            },
-          },
-        ],
       };
 
-      const prepared = await xrplClient.client.autofill(escrowTx);
-      const signed = lenderWallet.sign(prepared);
+      console.log("   Preparing transaction...");
+      const prepared = await xrplClient.client.autofill(escrowCreate);
+      console.log("   Fee:", xrpl.dropsToXrp(prepared.Fee), "XRP");
+
+      console.log("   Signing transaction...");
+      const signed = wallet.sign(prepared);
+
+      console.log("   Submitting transaction...");
       const result = await xrplClient.client.submitAndWait(signed.tx_blob);
 
-      if (result.result.meta.TransactionResult === "tesSUCCESS") {
-        console.log("✅ Escrow created successfully");
-        return {
-          success: true,
-          escrowSequence: result.result.Sequence,
-          txHash: result.result.hash,
-          finishDate: finishDate,
-        };
-      } else {
+      if (result.result.meta.TransactionResult !== "tesSUCCESS") {
         throw new Error(
-          "Escrow creation failed: " + result.result.meta.TransactionResult
+          `Escrow creation failed: ${result.result.meta.TransactionResult}`
         );
       }
+
+      // Extract escrow sequence from transaction
+      const sequence = result.result.Sequence;
+
+      console.log("✅ Escrow created successfully!");
+      console.log("   Sequence:", sequence);
+      console.log("   Transaction Hash:", result.result.hash);
+
+      return {
+        success: true,
+        sequence: sequence,
+        txHash: result.result.hash,
+        finishAfter: finishAfterRipple,
+      };
     } catch (error) {
-      console.error("Error creating escrow:", error);
+      console.error("❌ Escrow creation error:", error);
       throw error;
     }
   }
 
   // Release milestone escrow
-  async releaseMilestoneEscrow(borrowerWallet, lenderAddress, escrowSequence) {
+  async finishEscrow(
+    finisherAddress,
+    finisherSeed,
+    escrowOwner,
+    escrowSequence
+  ) {
     try {
-      console.log(`\n🔓 Attempting to release escrow...`);
-      console.log(`   Owner (Lender): ${lenderAddress}`);
-      console.log(`   Beneficiary (Borrower): ${borrowerWallet.address}`);
-      console.log(`   Escrow Sequence: ${escrowSequence}`);
+      console.log("\n🔓 Finishing escrow...");
+      console.log("   Escrow Owner:", escrowOwner);
+      console.log("   Escrow Sequence:", escrowSequence);
 
-      if (!escrowSequence) {
-        throw new Error("Escrow sequence number is missing");
-      }
+      const wallet = xrplClient.importWallet(finisherSeed);
 
-      // Check if escrow still exists
-      const escrows = await this.getAccountEscrows(lenderAddress);
-      const targetEscrow = escrows.find(
-        (e) => e.PreviousTxnLgrSeq === escrowSequence
-      );
+      const escrowFinish = {
+        TransactionType: "EscrowFinish",
+        Account: finisherAddress,
+        Owner: escrowOwner,
+        OfferSequence: escrowSequence,
+      };
 
-      if (!targetEscrow) {
-        console.log("   ⚠️  Escrow not found on ledger");
-        console.log("   Possible reasons:");
-        console.log("     - Already released");
-        console.log("     - Cancelled");
-        console.log("     - Expired");
+      console.log("   Preparing transaction...");
+      const prepared = await xrplClient.client.autofill(escrowFinish);
 
-        // Mark as released anyway since escrow doesn't exist
-        return {
-          success: true,
-          txHash: null,
-          message: "Escrow not found (may have been released already)",
-        };
-      }
+      console.log("   Signing transaction...");
+      const signed = wallet.sign(prepared);
 
-      // Check if it's ready to finish
-      const now = Math.floor(Date.now() / 1000);
-      const rippleEpoch = 946684800;
-      const nowRippleTime = now - rippleEpoch;
-      const finishAfter = targetEscrow.FinishAfter;
+      console.log("   Submitting transaction...");
+      const result = await xrplClient.client.submitAndWait(signed.tx_blob);
 
-      if (nowRippleTime < finishAfter) {
-        const waitSeconds = finishAfter - nowRippleTime;
-        const waitMinutes = Math.ceil(waitSeconds / 60);
+      if (result.result.meta.TransactionResult !== "tesSUCCESS") {
         throw new Error(
-          `Escrow cannot be released yet. Wait ${waitMinutes} minute(s). Finish time: ${new Date(
-            (finishAfter + rippleEpoch) * 1000
-          ).toLocaleString()}`
+          `Escrow finish failed: ${result.result.meta.TransactionResult}`
         );
       }
 
-      console.log("   ✅ Escrow is ready to finish");
+      console.log("✅ Escrow finished successfully!");
+      console.log("   Transaction Hash:", result.result.hash);
 
-      const finishTx = {
-        TransactionType: "EscrowFinish",
-        Account: borrowerWallet.address,
-        Owner: lenderAddress,
-        OfferSequence: parseInt(escrowSequence),
+      return {
+        success: true,
+        txHash: result.result.hash,
       };
-
-      const prepared = await xrplClient.client.autofill(finishTx);
-      const signed = borrowerWallet.sign(prepared);
-      const result = await xrplClient.client.submitAndWait(signed.tx_blob);
-
-      const txResult = result.result.meta.TransactionResult;
-      console.log("   Transaction result:", txResult);
-
-      if (txResult === "tesSUCCESS") {
-        console.log("✅ Escrow released successfully");
-        return {
-          success: true,
-          txHash: result.result.hash,
-        };
-      } else if (txResult === "tecNO_TARGET") {
-        return {
-          success: true,
-          txHash: null,
-          message: "Escrow already released",
-        };
-      } else {
-        throw new Error("Escrow release failed: " + txResult);
-      }
     } catch (error) {
-      console.error("❌ Error releasing escrow:", error.message);
+      console.error("❌ Escrow finish error:", error);
       throw error;
     }
   }
 
-  // Cancel escrow (if needed before finish time)
-  async cancelEscrow(ownerWallet, escrowSequence) {
+  async cancelEscrow(
+    cancellerAddress,
+    cancellerSeed,
+    escrowOwner,
+    escrowSequence
+  ) {
     try {
-      const cancelTx = {
+      console.log("\n❌ Cancelling escrow...");
+      console.log("   Escrow Owner:", escrowOwner);
+      console.log("   Escrow Sequence:", escrowSequence);
+
+      const wallet = xrplClient.importWallet(cancellerSeed);
+
+      const escrowCancel = {
         TransactionType: "EscrowCancel",
-        Account: ownerWallet.address,
-        Owner: ownerWallet.address,
+        Account: cancellerAddress,
+        Owner: escrowOwner,
         OfferSequence: escrowSequence,
       };
 
-      const prepared = await xrplClient.client.autofill(cancelTx);
-      const signed = ownerWallet.sign(prepared);
+      console.log("   Preparing transaction...");
+      const prepared = await xrplClient.client.autofill(escrowCancel);
+
+      console.log("   Signing transaction...");
+      const signed = wallet.sign(prepared);
+
+      console.log("   Submitting transaction...");
       const result = await xrplClient.client.submitAndWait(signed.tx_blob);
 
-      return result.result.meta.TransactionResult === "tesSUCCESS";
+      if (result.result.meta.TransactionResult !== "tesSUCCESS") {
+        throw new Error(
+          `Escrow cancel failed: ${result.result.meta.TransactionResult}`
+        );
+      }
+
+      console.log("✅ Escrow cancelled successfully!");
+      console.log("   Transaction Hash:", result.result.hash);
+
+      return {
+        success: true,
+        txHash: result.result.hash,
+      };
     } catch (error) {
-      console.error("Error cancelling escrow:", error);
+      console.error("❌ Escrow cancel error:", error);
       throw error;
     }
   }
@@ -187,14 +179,13 @@ class EscrowService {
   // Get all escrows for an account
   async getAccountEscrows(address) {
     try {
-      const response = await xrplClient.client.request({
+      const escrows = await xrplClient.client.request({
         command: "account_objects",
         account: address,
         type: "escrow",
-        ledger_index: "validated",
       });
 
-      return response.result.account_objects || [];
+      return escrows.result.account_objects || [];
     } catch (error) {
       console.error("Error fetching escrows:", error);
       return [];
