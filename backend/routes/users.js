@@ -25,11 +25,18 @@ router.post("/register", async (req, res) => {
     });
 
     await user.save();
-    await reputationService.issueTrustTokens(
-      walletData.address,
-      10,
-      "welcome_bonus"
-    );
+
+    // ✅ FIX: Make reputation optional
+    try {
+      await reputationService.issueTrustTokens(
+        walletData.address,
+        10,
+        "welcome_bonus"
+      );
+      console.log("   ✅ Welcome bonus awarded");
+    } catch (error) {
+      console.log("   ⚠️  Welcome bonus failed (non-critical)");
+    }
 
     res.json({
       success: true,

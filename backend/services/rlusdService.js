@@ -8,12 +8,18 @@ class RLUSDService {
   }
 
   initialize() {
-    this.rlusdIssuer = xrplClient.getRLUSDIssuer();
-    console.log("💵 RLUSD Issuer:", this.rlusdIssuer);
+    if (!this.rlusdIssuer) {
+      try {
+        this.rlusdIssuer = xrplClient.getRLUSDIssuer();
+      } catch (error) {
+        console.warn("⚠️  Could not initialize RLUSD issuer:", error.message);
+      }
+    }
   }
 
   // Setup RLUSD trust line for a wallet
   async setupTrustLine(wallet, limitAmount = "10000000") {
+    this.initialize(); // Initialize only when needed
     try {
       if (USE_XRP_MODE) {
         console.log("⚠️  Running in XRP mode (no RLUSD trust line needed)");

@@ -99,22 +99,27 @@ const LoanDetails = () => {
     const seed = prompt("Enter your wallet seed to release milestone:");
     if (!seed) return;
 
-    setActionLoading(true);
+    // ✅ ADD: Log and clean seed
+    console.log("Raw seed:", seed);
+    console.log("Raw seed length:", seed.length);
+
+    const cleanSeed = seed.trim();
+    console.log("Clean seed:", cleanSeed);
+    console.log("Clean seed length:", cleanSeed.length);
+
     try {
       const result = await loanAPI.completeMilestone(
         loanId,
         milestoneIndex,
-        seed
+        cleanSeed // Use cleaned seed
       );
 
       if (result.success) {
-        alert("✅ Milestone completed! Funds released.");
+        alert("✅ Milestone completed!");
         fetchLoan();
       }
     } catch (error) {
       alert("❌ Error: " + (error.response?.data?.error || error.message));
-    } finally {
-      setActionLoading(false);
     }
   };
 

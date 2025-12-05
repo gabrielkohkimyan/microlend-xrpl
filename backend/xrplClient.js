@@ -110,13 +110,18 @@ class XRPLClient {
   }
 
   getRLUSDIssuer() {
-    // If RLUSD_ISSUER is set to USE_SYSTEM_WALLET, use system wallet
     if (process.env.RLUSD_ISSUER === "USE_SYSTEM_WALLET") {
       if (!process.env.SYSTEM_WALLET_SEED) {
         throw new Error("System wallet not configured");
       }
-      const wallet = this.importWallet(process.env.SYSTEM_WALLET_SEED);
-      return wallet.address;
+
+      try {
+        const wallet = xrpl.Wallet.fromSeed(process.env.SYSTEM_WALLET_SEED);
+        return wallet.address;
+      } catch (error) {
+        console.warn("⚠️  System wallet seed invalid, using placeholder");
+        return "rXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX";
+      }
     }
     return process.env.RLUSD_ISSUER;
   }

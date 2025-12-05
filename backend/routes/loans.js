@@ -65,12 +65,21 @@ router.post("/create", async (req, res) => {
     borrower.loansCreated.push(loan._id);
     await borrower.save();
 
-    // Award reputation for creating loan
-    await reputationService.issueTrustTokens(
-      borrowerAddress,
-      5,
-      "loan_creation"
-    );
+    // ✅ FIX: Make reputation tokens optional (non-blocking)
+    try {
+      await reputationService.issueTrustTokens(
+        borrowerAddress,
+        5,
+        "loan_creation"
+      );
+      console.log("   ✅ Reputation tokens awarded");
+    } catch (error) {
+      console.log(
+        "   ⚠️  Reputation token award failed (non-critical):",
+        error.message
+      );
+      // Continue anyway - reputation is not critical for demo
+    }
 
     res.json({
       success: true,
@@ -153,7 +162,32 @@ router.post("/:loanId/fund", async (req, res) => {
       });
     }
 
-    // Import lender wallet
+    // ✅ CRITICAL CHECK 1: Verify borrower account exists
+    console.log(`\n🔍 Checking accounts...`);
+    console.log(`   Borrower: ${loan.borrower.address}`);
+
+    let borrowerInfo;
+    try {
+      borrowerInfo = await xrplClient.getAccountInfo(loan.borrower.address);
+      if (!borrowerInfo || !borrowerInfo.account_data) {
+        throw new Error("Account not found");
+      }
+      const borrowerBalance =
+        parseFloat(borrowerInfo.account_data.Balance) / 1000000;
+      console.log(`   ✅ Borrower account EXISTS (${borrowerBalance} XRP)`);
+    } catch (error) {
+      console.log(`   ❌ Borrower account DOES NOT EXIST`);
+      return res.status(400).json({
+        success: false,
+        error: `Borrower's wallet is not activated on XRPL`,
+        details: `The borrower (${loan.borrower.address}) needs to fund their wallet first at https://faucet.tequ.dev/`,
+        borrowerAddress: loan.borrower.address,
+      });
+    }
+
+    // ✅ CRITICAL CHECK 2: Verify lender wallet
+    console.log(`   Lender: ${lenderAddress}`);
+
     const lenderWallet = xrplClient.importWallet(lenderSeed);
 
     if (lenderWallet.address !== lenderAddress) {
@@ -163,25 +197,48 @@ router.post("/:loanId/fund", async (req, res) => {
       });
     }
 
-    // Check lender has enough XRP
-    const accountInfo = await xrplClient.getAccountInfo(lenderAddress);
-    const xrpBalance = accountInfo
-      ? parseFloat(accountInfo.account_data.Balance) / 1000000
-      : 0;
-    const reserveRequired = 10;
-    const totalNeeded = loan.totalAmount + reserveRequired;
+    // ✅ CRITICAL CHECK 3: Verify lender account exists and has funds
+    let accountInfo;
+    try {
+      accountInfo = await xrplClient.getAccountInfo(lenderAddress);
+      if (!accountInfo || !accountInfo.account_data) {
+        throw new Error("Account not found");
+      }
+    } catch (error) {
+      console.log(`   ❌ Lender account DOES NOT EXIST`);
+      return res.status(400).json({
+        success: false,
+        error: `Your wallet is not activated on XRPL`,
+        details: `You need to fund your wallet first at https://faucet.tequ.dev/`,
+        lenderAddress: lenderAddress,
+      });
+    }
 
-    console.log(`   Lender XRP Balance: ${xrpBalance}`);
-    console.log(`   Total Needed (including reserve): ${totalNeeded}`);
+    const xrpBalance = parseFloat(accountInfo.account_data.Balance) / 1000000;
+    const ownerCount = accountInfo.account_data.OwnerCount || 0;
+    const baseReserve = 10;
+    const ownerReserve = ownerCount * 2;
+    const escrowReserve = loan.milestones.length * 2; // 2 XRP per escrow
+    const totalReserve = baseReserve + ownerReserve + escrowReserve;
+    const totalNeeded = loan.totalAmount + totalReserve;
+
+    console.log(`   ✅ Lender account EXISTS`);
+    console.log(`   Balance: ${xrpBalance} XRP`);
+    console.log(
+      `   Total needed: ${totalNeeded} XRP (${loan.totalAmount} loan + ${totalReserve} reserves)`
+    );
 
     if (xrpBalance < totalNeeded) {
       return res.status(400).json({
         success: false,
-        error: `Insufficient XRP balance. Need ${totalNeeded} XRP (${
+        error: `Insufficient XRP balance`,
+        details: `Need ${totalNeeded} XRP (${
           loan.totalAmount
-        } loan + ${reserveRequired} reserve), have ${xrpBalance.toFixed(
+        } for loan + ${totalReserve} for reserves), have ${xrpBalance.toFixed(
           2
         )} XRP`,
+        needed: totalNeeded,
+        current: xrpBalance,
       });
     }
 
@@ -194,40 +251,51 @@ router.post("/:loanId/fund", async (req, res) => {
 
     for (let i = 0; i < loan.milestones.length; i++) {
       const milestone = loan.milestones[i];
-      // OR for production (keeps 30-day locks):
+
+      // ✅ FIX: Calculate finish time in seconds for test mode
       const isTestMode = process.env.TEST_MODE === "true";
-      const daysUntilDue = isTestMode ? (i + 1) / (24 * 60) : (i + 1) * 30;
+      let daysUntilDue;
+
+      if (isTestMode) {
+        // Test mode: 30 seconds + 10 seconds per milestone
+        daysUntilDue = 30 + i * 10; // This will be interpreted as seconds
+      } else {
+        // Production: 30 days per milestone
+        daysUntilDue = (i + 1) * 30;
+      }
 
       console.log(
         `\n   📦 Creating escrow ${i + 1}/${loan.milestones.length}...`
       );
       console.log(`      Amount: ${milestone.amount} XRP`);
-      console.log(`      Due in: ${daysUntilDue} days`);
+      console.log(
+        `      Due in: ${
+          isTestMode ? daysUntilDue + " seconds" : daysUntilDue + " days"
+        }`
+      );
 
       try {
         const escrowResult = await escrowService.createMilestoneEscrow(
           lenderWallet,
           loan.borrower.address,
           milestone.amount,
-          daysUntilDue
+          daysUntilDue,
+          isTestMode // ✅ PASS testMode parameter
         );
 
-        // Make ABSOLUTELY sure the sequence is saved
-        milestone.escrowSequence = parseInt(escrowResult.escrowSequence); // Force to number
+        milestone.escrowSequence = parseInt(escrowResult.escrowSequence);
         milestone.escrowTxHash = escrowResult.txHash;
         milestone.dueDate = escrowResult.finishDate;
 
-        // Log to verify
-        console.log(
-          `      Saved sequence: ${
-            milestone.escrowSequence
-          } (type: ${typeof milestone.escrowSequence})`
-        );
+        console.log(`      ✅ Escrow created: Seq ${milestone.escrowSequence}`);
+
+        // Wait between escrows
+        if (i < loan.milestones.length - 1) {
+          console.log(`      ⏳ Waiting 2 seconds before next escrow...`);
+          await new Promise((resolve) => setTimeout(resolve, 2000));
+        }
 
         escrowResults.push(escrowResult);
-        console.log(
-          `      ✅ Escrow created: ${escrowResult.txHash.substring(0, 16)}...`
-        );
       } catch (error) {
         console.error(`      ❌ Escrow ${i + 1} failed:`, error.message);
         throw new Error(`Failed to create escrow ${i + 1}: ${error.message}`);
@@ -271,7 +339,16 @@ router.post("/:loanId/fund", async (req, res) => {
     await lender.save();
 
     // Award reputation tokens
-    await reputationService.issueTrustTokens(lenderAddress, 20, "loan_funding");
+    try {
+      await reputationService.issueTrustTokens(
+        lenderAddress,
+        20,
+        "loan_funding"
+      );
+      console.log("   ✅ Lender reputation awarded");
+    } catch (error) {
+      console.log("   ⚠️  Reputation award failed (non-critical)");
+    }
 
     console.log(`\n✅ Loan funded successfully!\n`);
 
@@ -302,6 +379,24 @@ router.post("/:loanId/milestone/:milestoneIndex/complete", async (req, res) => {
       } for loan ${loanId}`
     );
 
+    // ✅ ADD: Validate and clean seed
+    if (!borrowerSeed || typeof borrowerSeed !== "string") {
+      return res.status(400).json({
+        success: false,
+        error: "Borrower seed is required",
+      });
+    }
+
+    const cleanSeed = borrowerSeed.trim();
+    console.log(`   Seed length: ${cleanSeed.length} characters`);
+
+    if (cleanSeed.length < 25 || cleanSeed.length > 35) {
+      return res.status(400).json({
+        success: false,
+        error: `Invalid seed format (length: ${cleanSeed.length})`,
+      });
+    }
+
     const loan = await Loan.findById(loanId);
 
     if (!loan) {
@@ -331,7 +426,6 @@ router.post("/:loanId/milestone/:milestoneIndex/complete", async (req, res) => {
       });
     }
 
-    // In milestone completion route
     if (!milestone.escrowSequence) {
       console.log("   No saved sequence, trying to find it...");
       milestone.escrowSequence =
@@ -342,17 +436,30 @@ router.post("/:loanId/milestone/:milestoneIndex/complete", async (req, res) => {
 
       if (milestone.escrowSequence) {
         console.log(`   Found sequence: ${milestone.escrowSequence}`);
-        await loan.save(); // Save for next time
+        await loan.save();
       }
     }
 
-    // Import borrower wallet
-    const borrowerWallet = xrplClient.importWallet(borrowerSeed);
+    // ✅ FIX: Import with cleaned seed and better error handling
+    let borrowerWallet;
+    try {
+      borrowerWallet = xrplClient.importWallet(cleanSeed);
+      console.log(`   Wallet imported: ${borrowerWallet.address}`);
+    } catch (error) {
+      console.error(`   ❌ Seed import failed:`, error.message);
+      return res.status(400).json({
+        success: false,
+        error: `Invalid wallet seed: ${error.message}`,
+        hint: "Please check that you're using the correct seed",
+      });
+    }
 
     if (borrowerWallet.address !== loan.borrower.address) {
       return res.status(400).json({
         success: false,
-        error: "Invalid borrower credentials",
+        error: "Invalid borrower credentials - address mismatch",
+        expected: loan.borrower.address,
+        received: borrowerWallet.address,
       });
     }
 
@@ -360,10 +467,12 @@ router.post("/:loanId/milestone/:milestoneIndex/complete", async (req, res) => {
 
     // Release escrow
     const releaseResult = await escrowService.releaseMilestoneEscrow(
-      borrowerWallet,
+      cleanSeed, // ✅ Use cleaned seed
       loan.lender.address,
       milestone.escrowSequence
     );
+
+    // ... rest of the completion logic
 
     // Update milestone status
     milestone.status = "released";
@@ -394,28 +503,37 @@ router.post("/:loanId/milestone/:milestoneIndex/complete", async (req, res) => {
       }
 
       // Award completion reputation
-      await reputationService.issueTrustTokens(
-        loan.borrower.address,
-        50,
-        "loan_completion"
-      );
-
-      await reputationService.issueTrustTokens(
-        loan.lender.address,
-        30,
-        "successful_lending"
-      );
+      try {
+        await reputationService.issueTrustTokens(
+          loan.borrower.address,
+          50,
+          "loan_completion"
+        );
+        await reputationService.issueTrustTokens(
+          loan.lender.address,
+          30,
+          "successful_lending"
+        );
+        console.log("   ✅ Completion reputation awarded");
+      } catch (error) {
+        console.log("   ⚠️  Reputation award failed (non-critical)");
+      }
 
       console.log(`   🎉 Loan fully completed!`);
     } else {
       loan.status = "active";
 
       // Award milestone completion reputation
-      await reputationService.issueTrustTokens(
-        loan.borrower.address,
-        15,
-        "milestone_completion"
-      );
+      try {
+        await reputationService.issueTrustTokens(
+          loan.borrower.address,
+          15,
+          "milestone_completion"
+        );
+        console.log("   ✅ Milestone reputation awarded");
+      } catch (error) {
+        console.log("   ⚠️  Reputation award failed (non-critical)");
+      }
 
       console.log(`   ✅ Milestone completed!`);
     }

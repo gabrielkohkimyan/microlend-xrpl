@@ -6,8 +6,15 @@ class EscrowService {
     this.rlusdIssuer = null;
   }
 
+  // ✅ FIX: Only initialize when actually needed
   initialize() {
-    this.rlusdIssuer = xrplClient.getRLUSDIssuer();
+    if (!this.rlusdIssuer) {
+      try {
+        this.rlusdIssuer = xrplClient.getRLUSDIssuer();
+      } catch (error) {
+        console.warn("⚠️  Could not initialize RLUSD issuer:", error.message);
+      }
+    }
   }
 
   // Create escrow for milestone (RLUSD version)
@@ -18,6 +25,7 @@ class EscrowService {
     amount,
     finishAfter
   ) {
+    this.initialize(); // Initialize only when needed
     try {
       console.log("\n🔐 Creating escrow...");
       console.log("   Sender:", senderAddress);
@@ -125,6 +133,73 @@ class EscrowService {
     } catch (error) {
       console.error("❌ Escrow finish error:", error);
       throw error;
+    }
+  }
+
+  // Release milestone escrow (wrapper for finishEscrow)
+  async releaseMilestoneEscrow(borrowerSeed, lenderAddress, escrowSequence) {
+    try {
+      console.log("\n🔓 Releasing milestone escrow...");
+      console.log("   Lender (escrow owner):", lenderAddress);
+      console.log("   Escrow Sequence:", escrowSequence);
+
+      // ✅ ADD: Clean and validate seed
+      const cleanSeed = borrowerSeed.trim();
+      console.log("   Seed length:", cleanSeed.length);
+
+      let borrowerWallet;
+      try {
+        borrowerWallet = xrplClient.importWallet(cleanSeed);
+        console.log("   Wallet address:", borrowerWallet.address);
+      } catch (error) {
+        console.error("   ❌ Seed validation failed:", error.message);
+        throw new Error(`Invalid seed format: ${error.message}`);
+      }
+
+      const escrowFinish = {
+        TransactionType: "EscrowFinish",
+        Account: borrowerWallet.address,
+        Owner: lenderAddress,
+        OfferSequence: escrowSequence,
+      };
+
+      console.log("   Preparing transaction...");
+      const prepared = await xrplClient.client.autofill(escrowFinish);
+
+      console.log("   Signing transaction...");
+      const signed = borrowerWallet.sign(prepared);
+
+      console.log("   Submitting transaction...");
+      const result = await xrplClient.client.submitAndWait(signed.tx_blob);
+
+      if (result.result.meta.TransactionResult !== "tesSUCCESS") {
+        throw new Error(
+          `Escrow finish failed: ${result.result.meta.TransactionResult}`
+        );
+      }
+
+      console.log("✅ Milestone escrow released successfully!");
+      console.log("   Transaction Hash:", result.result.hash);
+
+      return {
+        success: true,
+        txHash: result.result.hash,
+      };
+    } catch (error) {
+      console.error("❌ Escrow release error:", error.message);
+
+      // Better error messages
+      if (error.message.includes("tecNO_TARGET")) {
+        throw new Error(
+          "Escrow not found. It may have already been released or cancelled."
+        );
+      } else if (error.message.includes("tecNO_PERMISSION")) {
+        throw new Error(
+          "Escrow is not yet ready to be released. Please wait for the time lock to expire."
+        );
+      } else {
+        throw error;
+      }
     }
   }
 
@@ -256,22 +331,28 @@ class EscrowService {
       let finishAfterRipple;
 
       if (testMode) {
-        // For testing: finish in 10 seconds
-        finishAfterRipple = Math.floor(Date.now() / 1000) + 10 - rippleEpoch;
-        console.log("   ⚡ TEST MODE: Escrow finishes in 10 seconds");
+        // ✅ FIX: In test mode, finishAfterDays is actually seconds
+        const secondsUntilFinish = finishAfterDays; // It's already in seconds
+        finishAfterRipple =
+          Math.floor(Date.now() / 1000) + secondsUntilFinish - rippleEpoch;
+        console.log(
+          `   ⚡ TEST MODE: Escrow finishes in ${secondsUntilFinish} seconds`
+        );
       } else {
         // Production: finish after specified days
-        const finishDate = new Date();
-        finishDate.setDate(finishDate.getDate() + finishAfterDays);
+        const secondsUntilFinish = finishAfterDays * 24 * 60 * 60; // Convert days to seconds
         finishAfterRipple =
-          Math.floor(finishDate.getTime() / 1000) - rippleEpoch;
+          Math.floor(Date.now() / 1000) + secondsUntilFinish - rippleEpoch;
+        console.log(
+          `   📅 PRODUCTION: Escrow finishes in ${finishAfterDays} days`
+        );
       }
 
       const escrowTx = {
         TransactionType: "EscrowCreate",
         Account: lenderWallet.address,
         Destination: borrowerAddress,
-        Amount: xrpl.xrpToDrops(amountUSD),
+        Amount: xrpl.xrpToDrops(amountUSD.toString()),
         FinishAfter: finishAfterRipple,
         Memos: [
           {
@@ -293,10 +374,26 @@ class EscrowService {
       const result = await xrplClient.client.submitAndWait(signed.tx_blob);
 
       if (result.result.meta.TransactionResult === "tesSUCCESS") {
+        const sequence =
+          result.result.tx_json?.Sequence ||
+          result.result.Sequence ||
+          prepared.Sequence;
+
+        if (!sequence || isNaN(sequence)) {
+          console.error(
+            "❌ Failed to extract sequence from transaction result"
+          );
+          console.error("Full result:", JSON.stringify(result.result, null, 2));
+          throw new Error("Could not extract escrow sequence");
+        }
+
         console.log("✅ Escrow created successfully");
+        console.log("   Sequence:", sequence);
+        console.log("   Hash:", result.result.hash);
+
         return {
           success: true,
-          escrowSequence: result.result.Sequence,
+          escrowSequence: Number(sequence),
           txHash: result.result.hash,
           finishDate: new Date((finishAfterRipple + rippleEpoch) * 1000),
         };
