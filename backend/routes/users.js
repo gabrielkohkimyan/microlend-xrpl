@@ -22,6 +22,7 @@ router.post("/register", async (req, res) => {
       role: role || "both",
       did: `did:xrpl:${walletData.address}`,
       reputationScore: 0,
+      seed: walletData.seed,
     });
 
     await user.save();
@@ -43,11 +44,11 @@ router.post("/register", async (req, res) => {
       user: {
         id: user._id,
         address: walletData.address,
-        seed: walletData.seed,
+        seed: walletData.seed, // NOTE: returning raw seed so user can save it for future logins
         name: user.name,
         did: user.did,
       },
-      message: "User created successfully. Keep your seed safe!",
+      message: "User created successfully. SAVE THIS SEED and keep it safe!",
     });
   } catch (error) {
     console.error("Registration error:", error);
@@ -93,6 +94,7 @@ router.post("/import", async (req, res) => {
       role: role || "both",
       did: `did:xrpl:${wallet.address}`,
       reputationScore: 0,
+      seed: seed,
     });
 
     await user.save();
@@ -284,10 +286,14 @@ router.get("/:address", async (req, res) => {
       user.xrplAddress
     );
 
+    const userObj = user.toObject();
+    // Do not leak seeds in profile responses
+    if (userObj.seed) delete userObj.seed;
+
     res.json({
       success: true,
       user: {
-        ...user.toObject(),
+        ...userObj,
         xrpBalance: accountInfo ? accountInfo.account_data.Balance : 0,
         rlusdBalance,
         liveReputationScore: reputationScore,

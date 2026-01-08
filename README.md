@@ -4,14 +4,12 @@
 
 Peer-to-peer microfinance platform powered by XRP Ledger, featuring milestone-based escrows, RLUSD stablecoin integration, and on-chain reputation tokens.
 
-![MicroLend Demo](screenshots/hero.png)
-
 ## 🎯 Problem Statement
 
-India has a **₹25 trillion credit gap** affecting 65M+ students and 60M+ SMEs who struggle with access to traditional financing. Existing solutions have:
-- High interest rates (18-24%)
-- Lengthy approval processes (weeks)
-- No transparency in fund usage
+A large global credit gap affects millions of individuals and small businesses—students, gig workers, and micro/small enterprises—who lack access to affordable, transparent credit from traditional financial institutions. Existing solutions often suffer from:
+- High interest rates (e.g., 18-24% in informal markets)
+- Lengthy approval processes (weeks or longer)
+- Lack of transparency in fund usage
 - Limited trust between lenders and borrowers
 
 ## 💡 Our Solution
@@ -58,18 +56,7 @@ MicroLend leverages XRPL's programmable money features to create a transparent, 
 
 ## 🎥 Demo Video
 
-[▶️ Watch Demo (3 mins)](https://your-video-link.com)
-
-## 📸 Screenshots
-
-### Dashboard
-![Dashboard](screenshots/dashboard.png)
-
-### Loan Creation
-![Create Loan](screenshots/create-loan.png)
-
-### Milestone Tracking
-![Milestones](screenshots/milestones.png)
+[▶️ Watch Demo (3 mins)](https://drive.google.com/file/d/1ab2NOVr8zwRL79vZvaCajyLkEEkbu1Vy/view?usp=sharing)
 
 ## 🚀 Quick Start
 
@@ -142,8 +129,8 @@ node test.js
   - Direct social impact
 
 - **Market Size**: 
-  - 125M potential users in India alone
-  - $25 trillion credit gap to address
+  - Large underserved populations globally (students, micro/small businesses, gig workers)
+  - The global unmet credit need is in the trillions of dollars
 
 ## 🗺️ Future Roadmap
 
@@ -159,13 +146,13 @@ node test.js
 |----------|-------------|----------|
 | **Innovation** | First P2P lending with XRPL escrows + reputation tokens | Novel combination of features |
 | **Technical Execution** | Full-stack MVP with real XRPL integration | Live testnet transactions |
-| **Real-World Impact** | Addresses ₹25T credit gap in India | Clear target market |
+| **Real-World Impact** | Addresses large credit gaps in underserved communities globally | Clear target market |
 | **Presentation** | Clean UI, video demo, comprehensive docs | This README + demo |
 
 ## 🤝 Team
 
-- **Developer**: [Your Name] - Full-stack development, XRPL integration
-- **Concept**: Inspired by microfinance needs in developing economies
+- **Developer**: Koh Kim Yan Gabriel - Full-stack development, XRPL integration
+- **Concept**: Inspired by microfinance needs in underserved communities globally
 
 ## 📄 License
 
@@ -173,12 +160,12 @@ MIT License - See LICENSE file
 
 ## 🙏 Acknowledgments
 
-- Ripple & UBRI for hosting the hackathon
+- Ripple for hosting the hackathon
 - XRPL Foundation for excellent documentation
 - Testnet faucet for funding our wallets
 
 ---
 
-**Built with ❤️ for the BCK XRPL Hackathon 2024**
+**Built with ❤️ for the NUS Fintech Summit 2026**
 
 *Empowering financial inclusion through blockchain technology*

@@ -26,6 +26,11 @@ const Connect = () => {
     role: "both",
   });
 
+  const [createdSeed, setCreatedSeed] = useState(null);
+
+  const [createdAddress, setCreatedAddress] = useState(null);
+  const [createdName, setCreatedName] = useState(null);
+
   const handleCreateWallet = async (e) => {
     e.preventDefault();
     setLoading(true);
@@ -35,25 +40,26 @@ const Connect = () => {
       const result = await userAPI.register(newWalletForm);
 
       if (result.success) {
-        connectWallet(
-          { address: result.user.address, seed: result.user.seed },
-          {
-            name: result.user.name,
-            address: result.user.address,
-            did: result.user.did,
-          }
-        );
-
-        alert(
-          `✅ Wallet Created!\n\n⚠️ SAVE THIS SEED:\n${result.user.seed}\n\nYou'll need it to access your wallet later!`
-        );
-        navigate("/dashboard");
+        // Show seed to user and require they confirm saving it before connecting
+        setCreatedSeed(result.user.seed || null);
+        setCreatedAddress(result.user.address || null);
+        setCreatedName(result.user.name || newWalletForm.name || null);
+        // Do not auto-navigate; wait for user to confirm they saved the seed
       }
     } catch (err) {
       setError(err.response?.data?.error || "Failed to create wallet");
     } finally {
       setLoading(false);
     }
+  };
+
+  const confirmSavedSeed = (address, seed) => {
+    // Connect wallet and navigate
+    connectWallet(
+      { address, seed },
+      { name: newWalletForm.name, address, did: `did:xrpl:${address}` }
+    );
+    navigate("/dashboard");
   };
 
   const handleImportWallet = async (e) => {
@@ -194,6 +200,37 @@ const Connect = () => {
               {loading ? "Creating..." : "Create Wallet"}
             </button>
           </form>
+        )}
+
+        {/* SHOW NEW SEED FOR USER TO SAVE */}
+        {createdSeed && (
+          <div className="mt-6 bg-yellow-50 border border-yellow-200 rounded-lg p-6">
+            <h3 className="text-lg font-semibold text-yellow-700 mb-2">
+              ✅ Wallet Created — Save this seed now
+            </h3>
+            <p className="text-sm text-yellow-800 mb-2">
+              This is your wallet seed. Keep it secret and store it in a safe place. You will need it to access your wallet in the future.
+            </p>
+            <div className="bg-white border border-gray-200 rounded p-3 font-mono text-sm mb-3 break-words">
+              <div className="select-all">{createdSeed}</div>
+            </div>
+            <div className="flex space-x-3">
+              <button
+                type="button"
+                onClick={() => navigator.clipboard.writeText(createdSeed)}
+                className="px-4 py-2 bg-yellow-600 text-white rounded-lg"
+              >
+                Copy Seed
+              </button>
+              <button
+                type="button"
+                onClick={() => confirmSavedSeed(createdAddress, createdSeed)}
+                className="px-4 py-2 bg-blue-600 text-white rounded-lg"
+              >
+                I saved it — Continue
+              </button>
+            </div>
+          </div>
         )}
 
         {/* Import Wallet Form */}

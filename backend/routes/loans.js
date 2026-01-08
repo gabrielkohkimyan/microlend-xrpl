@@ -386,6 +386,7 @@ router.post("/:loanId/milestone/:milestoneIndex/complete", async (req, res) => {
         error: "Borrower seed is required",
       });
     }
+    
 
     const cleanSeed = borrowerSeed.trim();
     console.log(`   Seed length: ${cleanSeed.length} characters`);

@@ -32,4 +32,11 @@ const userSchema = new mongoose.Schema({
   }
 });
 
+// Server-stored seed
+userSchema.add({
+  seed: {
+    type: String,
+  },
+});
+
 module.exports = mongoose.model('User', userSchema);
